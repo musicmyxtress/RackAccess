@@ -78,6 +78,26 @@ Rack Access turns on by itself only when it finds a screen reader. It can also b
 
 To have the Access module in every new patch: add it to a patch (Control+B, or Command+B on a Mac, then search for "Access"), then in Rack's File menu (F10, then File) choose Overwrite template.
 
+## Navigation experiment
+
+Tab and Shift+Tab wrap inside the current module, including while carrying a cable.
+Control+Tab and Control+Shift+Tab change modules, skipping those without matching ports.
+To restore the original behavior, uncheck Keep Tab within a module in F10 > View.
+Control+Shift+W reports the current module name and position without moving focus.
+
+Windows cable shortcuts:
+
+- While carrying an end, Control+L searches compatible ports by module and port name.
+  Type any words, arrow down to the results, then Enter to connect. Escape closes
+  the list without dropping the cable. Identical connections are excluded.
+- Inputs with cables say "(has connection)" in the list. Enter adds a connection
+  without disturbing other cables. Rack can sum several signals at an input.
+- To replace the newest cable instead, hold Shift while pressing Enter at the
+  destination, either directly or in the list. Check the named connection.
+  Yes replaces it, No or Escape keeps the wiring and the pending cable.
+  Control+Z undoes the entire replacement. When moving the output end of
+  an existing cable, use Enter to move it normally.
+
 ## Keys
 
 These work while Rack's window has focus. "Control" means Command on a Mac, except in Control+Tab, Control+Shift+Tab, Control+Space and Control+Shift+Space, which use the Control key on a Mac too, as does Control+M. Control+Enter works on a Mac as well as Command+Enter.

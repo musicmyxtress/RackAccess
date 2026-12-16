@@ -397,7 +397,7 @@ void fillBrowserList(HWND dlg, BrowserState& b) {
 	SendMessageW(list, WM_SETREDRAW, TRUE, 0);
 	InvalidateRect(list, NULL, TRUE);
 	std::string count = texts.size() == 1 ? "1 found" : string::f("%d found", (int) texts.size());
-	SetDlgItemTextW(dlg, ID_COUNT, widen("&Modules, " + count + ":").c_str());
+	SetDlgItemTextW(dlg, ID_COUNT, widen((b.prompt->connections ? "&Ports, " : "&Modules, ") + count + ":").c_str());
 }
 
 // Control+F1 in the search box or the list, as in Rack's own browser
@@ -476,12 +476,13 @@ INT_PTR CALLBACK browserDialogProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 			else if (id == IDOK || (id == ID_LIST && code == LBN_DBLCLK)) {
 				LRESULT sel = SendMessageW(GetDlgItem(dlg, ID_LIST), LB_GETCURSEL, 0, 0);
 				if (sel == LB_ERR || sel >= (LRESULT) b->indices.size()) {
-					showErrorIn(dlg, b->indices.empty()
+					showErrorIn(dlg, b->prompt->connections ? "Choose a matching port or press Escape to cancel." : b->indices.empty()
 						? "No modules match the search. Change the search text, or press Escape to cancel."
 						: "Choose a module from the list, or press Escape to cancel.");
 					SetFocus(GetDlgItem(dlg, ID_SEARCH));
 				}
 				else {
+					b->prompt->replace = b->prompt->connections && (GetKeyState(VK_SHIFT) & 0x8000);
 					b->prompt->chosen = b->indices[sel];
 					EndDialog(dlg, IDOK);
 				}
@@ -644,6 +645,12 @@ bool platformPromptValue(ValuePrompt& p) {
 	return runDialog(t.v, valueDialogProc, (LPARAM) &p) == IDOK;
 }
 
+bool platformConfirmReplace(const std::string& question) {
+	KeepFullScreen keep;
+	return MessageBoxW(hwnd, widen(question).c_str(), L"Replace cable?",
+		MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES;
+}
+
 bool platformChooseModule(ModulePrompt& p) {
 	BrowserState b;
 	b.prompt = &p;
@@ -653,7 +660,7 @@ bool platformChooseModule(ModulePrompt& p) {
 	t.item(ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 7, 18, 286, 14, ID_SEARCH, 0x0081, L"");
 	t.item(SS_LEFT, 7, 38, 286, 9, ID_COUNT, 0x0082, L"&Modules:");
 	t.item(LBS_NOTIFY | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP, 7, 49, 286, 142, ID_LIST, 0x0083, L"");
-	t.item(BS_DEFPUSHBUTTON | WS_TABSTOP, 189, 199, 50, 14, IDOK, 0x0080, L"Add");
+	t.item(BS_DEFPUSHBUTTON | WS_TABSTOP, 189, 199, 50, 14, IDOK, 0x0080, p.connections ? L"Connect" : L"Add");
 	t.item(BS_PUSHBUTTON | WS_TABSTOP, 243, 199, 50, 14, IDCANCEL, 0x0080, L"Cancel");
 	return runDialog(t.v, browserDialogProc, (LPARAM) &b) == IDOK && p.chosen >= 0;
 }

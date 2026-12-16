@@ -156,7 +156,13 @@ struct ValuePrompt {
 bool platformPromptValue(ValuePrompt& p);
 
 // The module browser: search, then choose from the matches
+#ifdef _WIN32
+bool platformConfirmReplace(const std::string& question);
+#endif
+
 struct ModulePrompt {
+	bool connections = false;
+	bool replace = false;
 	std::string title;
 	std::string search;  // the starting search; updated to the last one used
 	// The matches for a search: indices into the core's module list, and

@@ -502,6 +502,7 @@ std::string cableColourName(NVGcolor c) {
 // Whether ports and messages say cable colours. Control+Shift+C turns it
 // on and off; it is saved in Rack's settings file with the plugin's
 // settings.
+bool containTab = true;
 bool speakCableColours = true;
 
 // Whether a mapped control says its mapping, such as "mapped to CC 1 from
@@ -1709,12 +1710,18 @@ void moveItem(int dir) {
 	int i = (it == S.order.end()) ? (dir > 0 ? -1 : n) : (int) (it - S.order.begin());
 	for (int step = 0; step < n; step++) {
 		i = (i + dir + n) % n;
+		if (containTab && it != S.order.end() && S.items.count(*it)
+				&& S.items.at(S.order[i]).moduleId != S.items.at(*it).moduleId)
+			continue;
 		if (canVisit(S.order[i])) {
 			setFocus(S.order[i]);
 			return;
 		}
 	}
-	announce(nothingToVisit());
+	if (containTab && S.cableStart)
+		announce("No compatible ports here. Control+Tab changes modules. Control+L lists destinations.");
+	else
+		announce(nothingToVisit());
 }
 
 // Move focus to the first item of the next or previous module that has one
@@ -1906,7 +1913,29 @@ void cancelCable() {
 }
 
 // Enter on the chosen port for a moved or copied cable end
-void finishTakenCable(PortWidget* from, PortWidget* to) {
+// Stack by default. Replacement is explicit and affects only the top input cable.
+bool replacementCable(PortWidget* in, bool replace, CableWidget*& old) {
+	old = NULL;
+	if (!replace)
+		return true;
+#ifdef _WIN32
+	old = APP->scene->rack->getTopCable(in);
+	if (old && old->isComplete()) {
+		std::string question = cableText(in, old->outputPort, old->color) +
+			". Replace this connection? Other cables will stay connected.";
+		if (!platformConfirmReplace(question)) {
+			announce("Connection unchanged. Still holding the cable.");
+			return false;
+		}
+		return true;
+	}
+#endif
+	old = NULL;
+	announce("No input connection to replace. Press Enter to connect.");
+	return false;
+}
+
+void finishTakenCable(PortWidget* from, PortWidget* to, bool replace) {
 	CableWidget* cw = APP->scene->rack->getCable(S.carryCableId);
 	if (!cw || !cw->isComplete()) {
 		clearCarry();
@@ -1920,10 +1949,17 @@ void finishTakenCable(PortWidget* from, PortWidget* to) {
 		announce(cableText(to, fixed, there->color, "is already connected to") + ". Move to another port, or press Escape to cancel.");
 		return;
 	}
+	if (replace && fixed == in) {
+		announce("To replace the source, move the output end with Enter.");
+		return;
+	}
+	CableWidget* old;
+	if (!replacementCable(in, replace, old))
+		return;
 	NVGcolor color = cw->color;
 	bool copy = S.carryMode == CARRY_COPY;
 	clearCarry();
-	if (copy) {
+	if (copy && !old) {
 		addCable(out, in, &color);
 		announce("Copied the cable: " + cableText(to, fixed, color) + ".");
 		return;
@@ -1931,13 +1967,18 @@ void finishTakenCable(PortWidget* from, PortWidget* to) {
 	// Rack's own name for this undo step
 	history::ComplexAction* h = new history::ComplexAction;
 	h->name = string::translate("PortWidget.history.moveCable");
-	removeCable(cw, h);
+	if (old) {
+		h->name = "replace cable";
+		removeCable(old, h);
+	}
+	if (!copy)
+		removeCable(cw, h);
 	addCable(out, in, &color, h);
 	APP->history->push(h);
-	announce("Moved the cable: " + cableText(to, fixed, color) + ".");
+	announce((old ? "Replaced connection: " : "Moved the cable: ") + cableText(to, fixed, color) + ".");
 }
 
-void connectCable() {
+void connectCable(bool replace = false) {
 	auto from = S.items.find(S.cableStart);
 	PortWidget* a = (from == S.items.end()) ? NULL : portFor(from->second);
 	PortWidget* b = focusedPort();
@@ -1954,7 +1995,7 @@ void connectCable() {
 			announce(string::f("This end can only go to an %s. Move to an %s, or press Escape to cancel.", kind, kind));
 			return;
 		}
-		finishTakenCable(a, b);
+		finishTakenCable(a, b, replace);
 		return;
 	}
 	if (a->type == b->type) {
@@ -1969,10 +2010,21 @@ void connectCable() {
 		announce(cableText(b, a, there->color, "is already connected to") + ". Move to another port, or press Escape to cancel.");
 		return;
 	}
+	CableWidget* old;
+	if (!replacementCable(in, replace, old))
+		return;
 	NVGcolor color = S.carryColor;
 	bool hasColor = S.carryHasColor;
 	clearCarry();
-	addCable(out, in, hasColor ? &color : NULL);
+	history::ComplexAction* group = NULL;
+	if (old) {
+		group = new history::ComplexAction;
+		group->name = "replace cable";
+		removeCable(old, group);
+	}
+	addCable(out, in, hasColor ? &color : NULL, group);
+	if (group)
+		APP->history->push(group);
 	CableWidget* made = APP->scene->rack->getCable(out, in);
 	announce((made ? cableText(b, a, made->color) : portName(b) + " connected to " + portName(a)) + ".");
 }
@@ -3420,6 +3472,99 @@ void announcePlaced(const std::vector<ModuleWidget*>& pasted, ModuleWidget* afte
 	}
 }
 
+void reportModule() {
+	ModuleWidget* mw = focusedModule();
+	if (!mw || !mw->module) {
+		announce("No module focused.");
+		return;
+	}
+	int count = 0, position = 0;
+	int64_t last = -1;
+	for (auto id : S.order) {
+		int64_t mid = S.items.at(id).moduleId;
+		if (mid == last)
+			continue;
+		last = mid;
+		count++;
+		if (mid == mw->module->id)
+			position = count;
+	}
+	announce(moduleLabel(mw->module) + string::f(", module %d of %d.", position, count));
+}
+
+#ifdef _WIN32
+void connectionBrowser() {
+	auto start = S.items.find(S.cableStart);
+	if (start == S.items.end())
+		return;
+	auto* source = portFor(start->second);
+	if (!source)
+		return;
+	auto* rackWidget = APP->scene->rack;
+	auto* fixed = source;
+	if (S.carryMode != CARRY_NEW) {
+		auto* cable = rackWidget->getCable(S.carryCableId);
+		if (!cable || !cable->isComplete()) {
+			cancelCable();
+			return;
+		}
+		fixed = otherEnd(cable, source);
+	}
+	std::vector<accesskit_node_id> ids;
+	std::vector<std::string> names;
+	for (auto id : S.order) {
+		if (!canVisit(id))
+			continue;
+		auto* target = portFor(S.items.at(id));
+		if (!target)
+			continue;
+		bool input = target->type == engine::Port::INPUT;
+		auto* in = input ? target : fixed;
+		auto* out = input ? fixed : target;
+		if (rackWidget->getCable(out, in))
+			continue; // Rack rejects duplicate pairs.
+		ids.push_back(id);
+		std::string name = portName(target);
+		if (input && rackWidget->getTopCable(in))
+			name += " (has connection)";
+		names.push_back(name);
+	}
+	if (ids.empty()) {
+		announce("No other compatible connections. Escape cancels the cable.");
+		return;
+	}
+	ModulePrompt p;
+	p.connections = true;
+	p.title = "Connections for " + portName(fixed);
+	p.filter = [&](const std::string& search, std::vector<int>& indices, std::vector<std::string>& texts) {
+		indices.clear();
+		texts.clear();
+		auto words = string::split(string::lowercase(trim(search)), " ");
+		for (size_t i = 0; i < names.size(); i++) {
+			std::string label = string::lowercase(names[i]);
+			bool match = true;
+			for (auto& word : words)
+				if (label.find(word) == std::string::npos)
+					match = false;
+			if (match) {
+				indices.push_back((int)i);
+				texts.push_back(names[i]);
+			}
+		}
+	};
+	p.openManual = [](int) -> std::string {
+		return "Enter connects. Shift+Enter replaces the newest cable on an input after confirmation.";
+	};
+	if (!platformChooseModule(p) || p.chosen < 0 || p.chosen >= (int)ids.size())
+		return;
+	auto selected = ids[p.chosen];
+	if (S.cableStart && S.items.count(selected)) {
+		setFocus(selected);
+		connectCable(p.replace);
+	}
+}
+#endif
+
 // --- Module browser: a search, then a list of matches ---
 
 std::string lastSearch;  // kept between uses of the browser
@@ -4524,6 +4669,12 @@ bool rackMenuBarSubmenu(int index, RackMenus& rm, MenuSpec& sub) {
 			MenuSpec m = menuItem("Speak control mappings", ctrlKey("Shift+M"), []() { toggleMappings(); });
 			m.checked = speakMappings;
 			sub.children.push_back(m);
+			MenuSpec local = menuItem("Keep Tab within a module", "", []() {
+				containTab = !containTab;
+				announce(containTab ? "Tab stays in this module." : "Tab moves across modules.");
+			});
+			local.checked = containTab;
+			sub.children.push_back(local);
 		}
 		return true;
 	}
@@ -4894,6 +5045,20 @@ bool onKey(int key, int mods) {
 		return false;
 	bool onItem = S.items.count(S.focusId) > 0;
 	bool enter = key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER;
+	if (ctrl && shift && key == GLFW_KEY_W) {
+		reportModule();
+		return true;
+	}
+#ifdef _WIN32
+	if (S.cableStart && ctrl && !shift && key == GLFW_KEY_L) {
+		connectionBrowser();
+		return true;
+	}
+	if (S.cableStart && shift && !anyCtrlKey && enter && focusedPort()) {
+		connectCable(true);
+		return true;
+	}
+#endif
 	if (ctrl && !shift && key == GLFW_KEY_B) {
 		openBrowser();
 		return true;
@@ -5503,13 +5668,17 @@ void accessSettingsTick() {
 // The plugin's settings, kept by Rack in its settings file
 json_t* accessSettingsToJson() {
 	json_t* rootJ = json_object();
+	json_object_set_new(rootJ, "containTab", json_boolean(rackaccess::containTab));
 	json_object_set_new(rootJ, "speakCableColours", json_boolean(rackaccess::speakCableColours));
 	json_object_set_new(rootJ, "speakMappings", json_boolean(rackaccess::speakMappings));
 	return rootJ;
 }
 
 void accessSettingsFromJson(json_t* rootJ) {
-	json_t* j = json_object_get(rootJ, "speakCableColours");
+	json_t* j = json_object_get(rootJ, "containTab");
+	if (j && json_is_boolean(j))
+		rackaccess::containTab = json_boolean_value(j);
+	j = json_object_get(rootJ, "speakCableColours");
 	if (j && json_is_boolean(j))
 		rackaccess::speakCableColours = json_boolean_value(j);
 	j = json_object_get(rootJ, "speakMappings");
