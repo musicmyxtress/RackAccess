@@ -85,6 +85,11 @@ Control+Tab and Control+Shift+Tab change modules, skipping those without matchin
 To restore the original behavior, uncheck Keep Tab within a module in F10 > View.
 Control+Shift+W reports the current module name and position without moving focus.
 
+F10 > View > Return to starting port after connecting is on by default.
+After connecting, copying, moving or replacing a cable, Tab continues from
+the port where you picked it up. Turn this off to stay at the destination.
+This setting is saved independently of contained Tab navigation.
+
 Windows cable shortcuts:
 
 - While carrying an end, Control+L searches compatible ports by module and port name.

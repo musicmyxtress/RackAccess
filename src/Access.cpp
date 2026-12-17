@@ -503,6 +503,7 @@ std::string cableColourName(NVGcolor c) {
 // on and off; it is saved in Rack's settings file with the plugin's
 // settings.
 bool containTab = true;
+bool returnToCableStart = true;
 bool speakCableColours = true;
 
 // Whether a mapped control says its mapping, such as "mapped to CC 1 from
@@ -1935,6 +1936,14 @@ bool replacementCable(PortWidget* in, bool replace, CableWidget*& old) {
 	return false;
 }
 
+// Only successful connections restore focus. announce() publishes the new
+// focus together with the connection message, without an extra refresh.
+void finishCableFocus() {
+	if (returnToCableStart && S.cableStart && S.items.count(S.cableStart))
+		S.focusId = S.cableStart;
+	clearCarry();
+}
+
 void finishTakenCable(PortWidget* from, PortWidget* to, bool replace) {
 	CableWidget* cw = APP->scene->rack->getCable(S.carryCableId);
 	if (!cw || !cw->isComplete()) {
@@ -1958,9 +1967,9 @@ void finishTakenCable(PortWidget* from, PortWidget* to, bool replace) {
 		return;
 	NVGcolor color = cw->color;
 	bool copy = S.carryMode == CARRY_COPY;
-	clearCarry();
 	if (copy && !old) {
 		addCable(out, in, &color);
+		finishCableFocus();
 		announce("Copied the cable: " + cableText(to, fixed, color) + ".");
 		return;
 	}
@@ -1975,6 +1984,7 @@ void finishTakenCable(PortWidget* from, PortWidget* to, bool replace) {
 		removeCable(cw, h);
 	addCable(out, in, &color, h);
 	APP->history->push(h);
+	finishCableFocus();
 	announce((old ? "Replaced connection: " : "Moved the cable: ") + cableText(to, fixed, color) + ".");
 }
 
@@ -2015,7 +2025,6 @@ void connectCable(bool replace = false) {
 		return;
 	NVGcolor color = S.carryColor;
 	bool hasColor = S.carryHasColor;
-	clearCarry();
 	history::ComplexAction* group = NULL;
 	if (old) {
 		group = new history::ComplexAction;
@@ -2026,6 +2035,7 @@ void connectCable(bool replace = false) {
 	if (group)
 		APP->history->push(group);
 	CableWidget* made = APP->scene->rack->getCable(out, in);
+	finishCableFocus();
 	announce((made ? cableText(b, a, made->color) : portName(b) + " connected to " + portName(a)) + ".");
 }
 
@@ -3559,7 +3569,7 @@ void connectionBrowser() {
 		return;
 	auto selected = ids[p.chosen];
 	if (S.cableStart && S.items.count(selected)) {
-		setFocus(selected);
+		S.focusId = selected;
 		connectCable(p.replace);
 	}
 }
@@ -4675,6 +4685,12 @@ bool rackMenuBarSubmenu(int index, RackMenus& rm, MenuSpec& sub) {
 			});
 			local.checked = containTab;
 			sub.children.push_back(local);
+			MenuSpec back = menuItem("Return to starting port after connecting", "", []() {
+				returnToCableStart = !returnToCableStart;
+				announce(returnToCableStart ? "Return to starting port on." : "Return to starting port off.");
+			});
+			back.checked = returnToCableStart;
+			sub.children.push_back(back);
 		}
 		return true;
 	}
@@ -5668,6 +5684,7 @@ void accessSettingsTick() {
 // The plugin's settings, kept by Rack in its settings file
 json_t* accessSettingsToJson() {
 	json_t* rootJ = json_object();
+	json_object_set_new(rootJ, "returnToCableStart", json_boolean(rackaccess::returnToCableStart));
 	json_object_set_new(rootJ, "containTab", json_boolean(rackaccess::containTab));
 	json_object_set_new(rootJ, "speakCableColours", json_boolean(rackaccess::speakCableColours));
 	json_object_set_new(rootJ, "speakMappings", json_boolean(rackaccess::speakMappings));
@@ -5678,6 +5695,9 @@ void accessSettingsFromJson(json_t* rootJ) {
 	json_t* j = json_object_get(rootJ, "containTab");
 	if (j && json_is_boolean(j))
 		rackaccess::containTab = json_boolean_value(j);
+	j = json_object_get(rootJ, "returnToCableStart");
+	if (j && json_is_boolean(j))
+		rackaccess::returnToCableStart = json_boolean_value(j);
 	j = json_object_get(rootJ, "speakCableColours");
 	if (j && json_is_boolean(j))
 		rackaccess::speakCableColours = json_boolean_value(j);
